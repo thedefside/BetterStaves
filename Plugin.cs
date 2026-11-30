@@ -21,11 +21,12 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
     internal static ConfigEntry<bool> Protection = null!;
     internal static ManualLogSource Log = null!;
     private Harmony? _harmony;
+    private ConfigSync _sync = null!;
 
     private void Awake()
     {
         Log = Logger;
-        var sync = new ConfigSync(Guid)
+        _sync = new ConfigSync(Guid)
         {
             DisplayName = Name,
             CurrentVersion = Version,
@@ -33,10 +34,10 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
             ModRequired = true,
             IsLocked = true
         };
-        Dundr = Bind(sync, "Dundr", "Replace red gemstones with blue gemstones in crafting and upgrades.");
-        Frost = Bind(sync, "Staff of Frost", "Hide the bright frost projectile impact visuals.");
-        Fracturing = Bind(sync, "Staff of Fracturing", "Mute projectile explosion sounds and camera shake.");
-        Protection = Bind(sync, "Staff of Protection", "Replace the distorting shield bubble with a red glow.");
+        Dundr = Bind(_sync, "Dundr", "Replace red gemstones with blue gemstones in crafting and upgrades.");
+        Frost = Bind(_sync, "Staff of Frost", "Hide the bright frost projectile impact visuals.");
+        Fracturing = Bind(_sync, "Staff of Fracturing", "Mute projectile explosion sounds and camera shake.");
+        Protection = Bind(_sync, "Staff of Protection", "Replace the distorting shield bubble with a red glow.");
         Dundr.SettingChanged += (_, _) => RecipeChanges.Apply(ObjectDB.instance);
         _harmony = new Harmony(Guid);
         _harmony.PatchAll(typeof(BetterStavesPlugin).Assembly);
