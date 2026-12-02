@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>BetterStaves</AssemblyName>
     <RootNamespace>BetterStaves</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <ValheimManagedDir Condition="'$(ValheimManagedDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Valheim\valheim_Data\Managed</ValheimManagedDir>
     <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(APPDATA)\com.kesomannen.gale\valheim\profiles\Default\BepInEx\core</BepInExCoreDir>
   </PropertyGroup>
@@ -15,6 +15,7 @@
     <Reference Include="Assembly-CSharp"><HintPath>$(ValheimManagedDir)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(ValheimManagedDir)\UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(ValheimManagedDir)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(ValheimManagedDir)\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.AudioModule"><HintPath>$(ValheimManagedDir)\UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(ValheimManagedDir)\UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="BepInEx"><HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath><Private>false</Private></Reference>

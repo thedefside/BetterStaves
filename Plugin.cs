@@ -14,11 +14,12 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
 {
     internal const string Guid = "com.thedefside.betterstaves";
     internal const string Name = "BetterStaves";
-    internal const string Version = "1.0.0";
+    internal const string Version = "1.0.1";
     internal static ConfigEntry<bool> Dundr = null!;
     internal static ConfigEntry<bool> Frost = null!;
     internal static ConfigEntry<bool> Fracturing = null!;
     internal static ConfigEntry<bool> Protection = null!;
+    internal static ConfigEntry<string> ProtectionStyle = null!;
     internal static ManualLogSource Log = null!;
     private Harmony? _harmony;
     private ConfigSync _sync = null!;
@@ -35,9 +36,13 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
             IsLocked = true
         };
         Dundr = Bind(_sync, "Dundr", "Replace red gemstones with blue gemstones in crafting and upgrades.");
-        Frost = Bind(_sync, "Staff of Frost", "Hide the bright frost projectile impact visuals.");
-        Fracturing = Bind(_sync, "Staff of Fracturing", "Mute projectile explosion sounds and camera shake.");
-        Protection = Bind(_sync, "Staff of Protection", "Replace the distorting shield bubble with a red glow.");
+        Frost = Bind(_sync, "Staff of Frost", "Hide the frost launch and impact smoke.");
+        Fracturing = Bind(_sync, "Staff of Fracturing", "Reduce projectile explosion sounds by 75% and remove camera shake.");
+        Protection = Bind(_sync, "Staff of Protection", "Replace the distorting shield bubble with the selected visual.");
+        ProtectionStyle = Config.Bind("Staff of Protection", "Visual Style", "Glow",
+            new ConfigDescription("Choose Glow, Potion, Wisp, or Matte for the shield visual. Synchronized by the server.",
+                new AcceptableValueList<string>("Glow", "Potion", "Wisp", "Matte")));
+        _sync.AddConfigEntry(ProtectionStyle).SynchronizedConfig = true;
         Dundr.SettingChanged += (_, _) => RecipeChanges.Apply(ObjectDB.instance);
         _harmony = new Harmony(Guid);
         _harmony.PatchAll(typeof(BetterStavesPlugin).Assembly);
@@ -113,6 +118,12 @@ internal static class ObjectDbCopyPatch
 
 internal static class EffectChanges
 {
+    private static readonly string[] FracturingEffects =
+    {
+        "fx_clusterbombstaff_hit", "fx_clusterbombstaff_splinter_hit",
+        "sfx_staff_grenade_impact_big", "sfx_staff_grenade_impact_small"
+    };
+
     internal static bool IsNamed(Component component, params string[] names)
     {
         Transform? current = component.transform;
@@ -121,7 +132,9 @@ internal static class EffectChanges
             string name = current.gameObject.name;
             foreach (string expected in names)
             {
-                if (name == expected || name == expected + "(Clone)")
+                if (name == expected ||
+                    (name.Length == expected.Length + 7 && name.StartsWith(expected, StringComparison.Ordinal) &&
+                     name.EndsWith("(Clone)", StringComparison.Ordinal)))
                     return true;
             }
             current = current.parent;
@@ -129,25 +142,101 @@ internal static class EffectChanges
         return false;
     }
 
-    internal static bool IsFracturing(Component component) => IsNamed(component,
-        "fx_clusterbombstaff_hit", "fx_clusterbombstaff_splinter_hit",
-        "sfx_staff_grenade_impact_big", "sfx_staff_grenade_impact_small");
+    internal static bool IsFracturing(Component component) => IsNamed(component, FracturingEffects);
 
-    internal static void Apply(GameObject effect)
+    internal static Material? FindGlowMaterial()
+    {
+        ObjectDB db = ObjectDB.instance;
+        GameObject? bow = db != null ? db.GetItemPrefab("BowDraugrFang") : null;
+        Transform? glow = bow != null ? bow.transform.Find("attach/DraugrFangBow/Particle System") : null;
+        ParticleSystemRenderer? renderer = glow != null ? glow.GetComponent<ParticleSystemRenderer>() : null;
+        Material? source = renderer != null ? renderer.sharedMaterial : null;
+        if (source == null)
+            return _glowMaterial;
+        if (_glowMaterial == null || _glowSource != source)
+        {
+            _glowSource = source;
+            _glowMaterial = new Material(source) { name = "BetterStaves_Glow" };
+            if (_glowMaterial.HasProperty("_SoftParticlesEnabled"))
+                _glowMaterial.SetFloat("_SoftParticlesEnabled", 0f);
+            _glowMaterial.DisableKeyword("_SOFTPARTICLES_ON");
+            if (_glowMaterial.HasProperty("_MainTex"))
+                _glowMaterial.SetTexture("_MainTex", GlowTexture());
+        }
+        return _glowMaterial;
+    }
+
+    private static Texture2D? _glowTexture;
+
+    // Texture packs can blank the bow's glow texture, so use a generated radial gradient.
+    private static Texture2D GlowTexture()
+    {
+        if (_glowTexture != null)
+            return _glowTexture;
+        const int size = 64;
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            name = "BetterStaves_Glow",
+            wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave
+        };
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float d = Mathf.Clamp01(Vector2.Distance(new Vector2(x, y), new Vector2(size / 2f - 0.5f, size / 2f - 0.5f)) / (size / 2f));
+                float a = Mathf.Pow(1f - d, 2f);
+                texture.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        texture.Apply();
+        _glowTexture = texture;
+        return texture;
+    }
+
+    private static Material? _glowMaterial;
+    private static Material? _glowSource;
+
+    private static bool IsEffectRoot(Component component, params string[] names)
+    {
+        string name = component.gameObject.name;
+        foreach (string expected in names)
+            if (name == expected || name == expected + "(Clone)")
+                return true;
+        return false;
+    }
+
+    internal static Character? FindShieldCharacter(GameObject shield)
+    {
+        ZNetView view = shield.GetComponent<ZNetView>();
+        if (view == null || !view.IsValid() || ZNetScene.instance == null)
+            return null;
+        ZDO zdo = view.GetZDO();
+        long userId = zdo.GetLong(ZDOVars.s_ownerZDOUserId, 0);
+        uint id = (uint)zdo.GetLong(ZDOVars.s_ownerZDOId, 0);
+        if (userId == 0 || id == 0)
+            return null;
+        GameObject owner = ZNetScene.instance.FindInstance(new ZDOID(userId, id));
+        return owner != null ? owner.GetComponent<Character>() : null;
+    }
+
+    internal static void Apply(GameObject effect, Transform? parent = null)
     {
         if (effect == null)
             return;
-        if (IsNamed(effect.transform, "vfx_StaffShield"))
+        if (IsEffectRoot(effect.transform, "vfx_StaffShield"))
         {
-            if (effect.GetComponent<ShieldPresentation>() == null)
-                effect.AddComponent<ShieldPresentation>();
+            ShieldPresentation presentation = effect.GetComponent<ShieldPresentation>();
+            if (presentation == null)
+                presentation = effect.AddComponent<ShieldPresentation>();
+            if (parent != null)
+                presentation.SetCharacter(parent.GetComponentInParent<Character>());
         }
-        else if (BetterStavesPlugin.Frost.Value && IsNamed(effect.transform, "fx_iceshard_hit"))
+        else if (BetterStavesPlugin.Frost.Value &&
+                 IsEffectRoot(effect.transform, "fx_iceshard_launch", "fx_iceshard_hit"))
         {
-            foreach (Renderer renderer in effect.GetComponentsInChildren<Renderer>(true))
-                renderer.enabled = false;
-            foreach (Light light in effect.GetComponentsInChildren<Light>(true))
-                light.enabled = false;
+            Transform smoke = effect.transform.Find("smoke");
+            if (smoke != null)
+                foreach (ParticleSystemRenderer renderer in smoke.GetComponentsInChildren<ParticleSystemRenderer>(true))
+                    renderer.enabled = false;
         }
     }
 }
@@ -155,10 +244,10 @@ internal static class EffectChanges
 [HarmonyPatch(typeof(EffectList), nameof(EffectList.Create))]
 internal static class EffectListCreatePatch
 {
-    private static void Postfix(GameObject[] __result)
+    private static void Postfix(GameObject[] __result, Transform baseParent)
     {
         foreach (GameObject effect in __result)
-            EffectChanges.Apply(effect);
+            EffectChanges.Apply(effect, baseParent);
     }
 }
 
@@ -175,62 +264,268 @@ internal static class FracturingShakePatch
         !BetterStavesPlugin.Fracturing.Value || !EffectChanges.IsFracturing(__instance);
 }
 
-[HarmonyPatch(typeof(ZSFX), "Awake")]
-internal static class FracturingSoundPatch
+internal static class FracturingSound
 {
-    private static void Prefix(ZSFX __instance)
+    internal static void ReduceVolume(ZSFX sound)
     {
-        if (!BetterStavesPlugin.Fracturing.Value || !EffectChanges.IsFracturing(__instance))
+        if (!BetterStavesPlugin.Fracturing.Value || !EffectChanges.IsFracturing(sound))
             return;
-        __instance.m_minVol = 0f;
-        __instance.m_maxVol = 0f;
-        AudioSource source = __instance.GetComponent<AudioSource>();
-        if (source != null)
-            source.mute = true;
+        AudioSource source = sound.GetComponent<AudioSource>();
+        if (source != null && source.isPlaying)
+            source.volume *= 0.25f;
     }
+}
+
+[HarmonyPatch(typeof(ZSFX), nameof(ZSFX.Play))]
+internal static class FracturingSoundPlayPatch
+{
+    private static void Postfix(ZSFX __instance) => FracturingSound.ReduceVolume(__instance);
+}
+
+[HarmonyPatch(typeof(ZSFX), nameof(ZSFX.CustomUpdate))]
+internal static class FracturingSoundUpdatePatch
+{
+    private static void Postfix(ZSFX __instance) => FracturingSound.ReduceVolume(__instance);
 }
 
 internal sealed class ShieldPresentation : MonoBehaviour
 {
     private readonly Dictionary<Renderer, bool> _renderers = new();
-    private Light? _glow;
-    private bool? _applied;
+    private readonly List<GameObject> _visuals = new();
+    private Character? _character;
+    private BodyGlow? _bodyGlow;
+    private WispOrbit? _wisp;
+    private Renderer? _matteRenderer;
+    private Material[]? _originalMaterials;
+    private Material? _matteMaterial;
+    private bool _active;
+    private string? _selectedStyle;
+    private bool _warningLogged;
+    private float _nextAttempt;
+    private float _warningTime;
+
+    private void Awake() => _warningTime = Time.time + 10f;
+
+    internal void SetCharacter(Character? character)
+    {
+        if (character == null)
+            return;
+        _character = character;
+        if (_bodyGlow != null)
+            _bodyGlow.SetCharacter(character);
+        if (_wisp != null)
+            _wisp.SetCharacter(character);
+    }
 
     private void Update()
     {
-        bool enabled = BetterStavesPlugin.Protection.Value;
-        if (_applied == enabled)
+        if (!BetterStavesPlugin.Protection.Value)
+        {
+            if (_active)
+                RestoreShield();
+            _warningTime = Time.time + 10f;
+            _warningLogged = false;
+            _selectedStyle = null;
             return;
-        _applied = enabled;
-        if (enabled)
-        {
-            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
-            {
-                if (!_renderers.ContainsKey(renderer))
-                    _renderers.Add(renderer, renderer.enabled);
-                renderer.enabled = false;
-            }
-            if (_glow == null)
-            {
-                var glowObject = new GameObject("BetterStaves_RedGlow");
-                glowObject.transform.SetParent(transform, false);
-                _glow = glowObject.AddComponent<Light>();
-                _glow.type = LightType.Point;
-                _glow.color = new Color(1f, 0.05f, 0.02f);
-                _glow.range = 3f;
-                _glow.intensity = 1.5f;
-                _glow.shadows = LightShadows.None;
-            }
-            _glow.enabled = true;
         }
-        else
+
+        string style = BetterStavesPlugin.ProtectionStyle.Value;
+        if (_selectedStyle != style)
         {
-            foreach (var pair in _renderers)
-                if (pair.Key != null)
-                    pair.Key.enabled = pair.Value;
-            _renderers.Clear();
-            if (_glow != null)
-                _glow.enabled = false;
+            if (_active)
+                RestoreShield();
+            _selectedStyle = style;
+            _warningLogged = false;
+            _warningTime = Time.time + 10f;
+            _nextAttempt = 0f;
         }
+        if (style != "Glow" && style != "Potion" && style != "Wisp" && style != "Matte")
+        {
+            if (!_warningLogged)
+            {
+                BetterStavesPlugin.Log.LogError($"Unknown Protection visual style '{style}'; retaining the original shield.");
+                _warningLogged = true;
+            }
+            return;
+        }
+        if (_active)
+        {
+            if (_bodyGlow != null || _wisp != null)
+            {
+                bool ready = _bodyGlow != null ? _bodyGlow.HasAuras : _wisp != null && _wisp.Ready;
+                foreach (var pair in _renderers)
+                    if (pair.Key != null)
+                        pair.Key.enabled = !ready && pair.Value;
+            }
+            return;
+        }
+        if (Time.time < _nextAttempt)
+            return;
+        _nextAttempt = Time.time + 1f;
+
+        GameObject? potionEffect = null;
+        if (style == "Potion")
+        {
+            potionEffect = FindPotionEffect();
+            if (potionEffect == null || !HasActiveParticles(potionEffect))
+            {
+                if (!_warningLogged && Time.time >= _warningTime)
+                {
+                    BetterStavesPlugin.Log.LogWarning("Cannot find the medium healing potion visual; retaining the original shield.");
+                    _warningLogged = true;
+                }
+                return;
+            }
+        }
+
+        Renderer[] shieldRenderers = GetComponentsInChildren<Renderer>(true);
+        if (style == "Glow")
+        {
+            var glow = new GameObject("BetterStaves_BodyGlow");
+            glow.transform.SetParent(transform, false);
+            _bodyGlow = glow.AddComponent<BodyGlow>();
+            if (!_bodyGlow.Initialize(gameObject, _character))
+            {
+                Destroy(glow);
+                _bodyGlow = null;
+                if (!_warningLogged && Time.time >= _warningTime)
+                {
+                    BetterStavesPlugin.Log.LogWarning("Cannot find the Draugr Fang glow material; retaining the original shield.");
+                    _warningLogged = true;
+                }
+                return;
+            }
+            _visuals.Add(glow);
+        }
+        else if (style == "Wisp")
+        {
+            var wisp = new GameObject("BetterStaves_Wisp");
+            wisp.transform.SetParent(transform, false);
+            _wisp = wisp.AddComponent<WispOrbit>();
+            if (!_wisp.Initialize(gameObject, _character))
+            {
+                Destroy(wisp);
+                _wisp = null;
+                if (!_warningLogged && Time.time >= _warningTime)
+                {
+                    BetterStavesPlugin.Log.LogWarning("Cannot find the wisp glow material; retaining the original shield.");
+                    _warningLogged = true;
+                }
+                return;
+            }
+            _visuals.Add(wisp);
+        }
+        else if (style == "Matte" && !CreateMatteBubble())
+        {
+            if (!_warningLogged && Time.time >= _warningTime)
+            {
+                BetterStavesPlugin.Log.LogWarning("Cannot create the matte bubble; retaining the original shield.");
+                _warningLogged = true;
+            }
+            return;
+        }
+        if (potionEffect != null)
+        {
+            foreach (Transform child in potionEffect.transform)
+            {
+                if (!IsPotionParticle(child))
+                    continue;
+
+                GameObject visual = Instantiate(child.gameObject, transform, false);
+                _visuals.Add(visual);
+                foreach (ParticleSystem particles in visual.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    var main = particles.main;
+                    main.loop = true;
+                    particles.Play(true);
+                }
+            }
+        }
+        foreach (Renderer renderer in shieldRenderers)
+        {
+            _renderers.Add(renderer, renderer.enabled);
+            if (_bodyGlow == null && _wisp == null)
+                renderer.enabled = renderer == _matteRenderer && renderer.enabled;
+        }
+        _active = true;
+    }
+
+    private bool CreateMatteBubble()
+    {
+        Transform sphere = transform.Find("Sphere");
+        Renderer? renderer = sphere != null ? sphere.GetComponent<Renderer>() : null;
+        Material? source = EffectChanges.FindGlowMaterial();
+        if (renderer == null || source == null || !source.HasProperty("_MainTex") || !source.HasProperty("_Color"))
+            return false;
+
+        _matteRenderer = renderer;
+        _originalMaterials = renderer.sharedMaterials;
+        _matteMaterial = new Material(source) { name = "BetterStaves_MatteBubble" };
+        _matteMaterial.SetTexture("_MainTex", Texture2D.whiteTexture);
+        _matteMaterial.SetColor("_Color", new Color(1f, 0.08f, 0.08f, 0.14f));
+        _matteMaterial.SetFloat("_SoftParticlesEnabled", 0f);
+        _matteMaterial.DisableKeyword("_SOFTPARTICLES_ON");
+        renderer.sharedMaterial = _matteMaterial;
+        return true;
+    }
+
+    private static GameObject? FindPotionEffect()
+    {
+        ObjectDB db = ObjectDB.instance;
+        if (db == null)
+            return null;
+        GameObject potion = db.GetItemPrefab("MeadHealthMedium");
+        ItemDrop? item = potion != null ? potion.GetComponent<ItemDrop>() : null;
+        StatusEffect? status = item?.m_itemData?.m_shared?.m_consumeStatusEffect;
+        if (status == null || status.m_startEffects?.m_effectPrefabs == null)
+            return null;
+        foreach (EffectList.EffectData effect in status.m_startEffects.m_effectPrefabs)
+            if (effect.m_enabled && effect.m_prefab != null && effect.m_prefab.name == "vfx_Potion_health_medium")
+                return effect.m_prefab;
+        return null;
+    }
+
+    private static bool HasActiveParticles(GameObject effect)
+    {
+        foreach (Transform child in effect.transform)
+            if (IsPotionParticle(child))
+                return true;
+        return false;
+    }
+
+    private static bool IsPotionParticle(Transform child) =>
+        child.gameObject.activeSelf && child.name != "flare" && child.GetComponent<ParticleSystem>() != null;
+
+    private void RestoreShield()
+    {
+        if (_matteRenderer != null && _originalMaterials != null)
+            _matteRenderer.sharedMaterials = _originalMaterials;
+        if (_matteMaterial != null)
+            Destroy(_matteMaterial);
+        _matteRenderer = null;
+        _originalMaterials = null;
+        _matteMaterial = null;
+        foreach (var pair in _renderers)
+            if (pair.Key != null)
+                pair.Key.enabled = pair.Value;
+        _renderers.Clear();
+        foreach (GameObject visual in _visuals)
+        {
+            if (visual == null)
+                continue;
+            visual.SetActive(false);
+            Destroy(visual);
+        }
+        _visuals.Clear();
+        _bodyGlow = null;
+        _wisp = null;
+        _active = false;
+    }
+
+    private void OnDestroy()
+    {
+        if (_matteMaterial != null)
+            Destroy(_matteMaterial);
     }
 }
