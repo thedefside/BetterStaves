@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>BetterStaves</AssemblyName>
     <RootNamespace>BetterStaves</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.2.0</Version>
     <ValheimManagedDir Condition="'$(ValheimManagedDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Valheim\valheim_Data\Managed</ValheimManagedDir>
     <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(APPDATA)\com.kesomannen.gale\valheim\profiles\Default\BepInEx\core</BepInExCoreDir>
   </PropertyGroup>

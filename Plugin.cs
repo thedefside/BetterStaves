@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
@@ -14,11 +15,12 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
 {
     internal const string Guid = "com.thedefside.betterstaves";
     internal const string Name = "BetterStaves";
-    internal const string Version = "1.0.1";
+    internal const string Version = "1.2.0";
     internal static ConfigEntry<bool> Dundr = null!;
     internal static ConfigEntry<bool> Frost = null!;
     internal static ConfigEntry<bool> Fracturing = null!;
     internal static ConfigEntry<bool> Protection = null!;
+    internal static ConfigEntry<bool> Trollstav = null!;
     internal static ConfigEntry<string> ProtectionStyle = null!;
     internal static ManualLogSource Log = null!;
     private Harmony? _harmony;
@@ -39,15 +41,19 @@ public sealed class BetterStavesPlugin : BaseUnityPlugin
         Frost = Bind(_sync, "Staff of Frost", "Hide the frost launch and impact smoke.");
         Fracturing = Bind(_sync, "Staff of Fracturing", "Reduce projectile explosion sounds by 75% and remove camera shake.");
         Protection = Bind(_sync, "Staff of Protection", "Replace the distorting shield bubble with the selected visual.");
+        Trollstav = Bind(_sync, "Trollstav", "Limit summoned trolls to one and scale their health; grant Blood Magic experience on a successful summon.");
         ProtectionStyle = Config.Bind("Staff of Protection", "Visual Style", "Glow",
             new ConfigDescription("Choose Glow, Potion, Wisp, or Matte for the shield visual. Synchronized by the server.",
                 new AcceptableValueList<string>("Glow", "Potion", "Wisp", "Matte")));
         _sync.AddConfigEntry(ProtectionStyle).SynchronizedConfig = true;
+        DeadRaiser.Initialize(Config, _sync, Log);
         Dundr.SettingChanged += (_, _) => RecipeChanges.Apply(ObjectDB.instance);
         _harmony = new Harmony(Guid);
         _harmony.PatchAll(typeof(BetterStavesPlugin).Assembly);
         Log.LogInfo("BetterStaves loaded.");
     }
+
+    private IEnumerator Start() => DeadRaiser.Start();
 
     private ConfigEntry<bool> Bind(ConfigSync sync, string section, string description)
     {
